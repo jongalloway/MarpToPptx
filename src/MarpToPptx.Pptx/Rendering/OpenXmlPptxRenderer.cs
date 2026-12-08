@@ -980,6 +980,12 @@ public sealed class OpenXmlPptxRenderer
 
         var textColorPrefixed = "#" + textColor;
 
+        // Take the template's accent colour (accent1, falling back to accent2) into the
+        // effective theme so that table header rows, code-block borders and diagram themes
+        // use the template's visual identity instead of MarpToPptx's default teal.
+        var accentHex = GetColorSchemeHex(colorScheme.Accent1Color)
+            ?? GetColorSchemeHex(colorScheme.Accent2Color);
+
         var headings = baseTheme.Headings.ToDictionary(
             static pair => pair.Key,
             pair => pair.Value with { Color = textColorPrefixed });
@@ -987,6 +993,7 @@ public sealed class OpenXmlPptxRenderer
         return baseTheme with
         {
             TextColor = textColorPrefixed,
+            AccentColor = accentHex is null ? baseTheme.AccentColor : "#" + accentHex,
             Body = baseTheme.Body with { Color = textColorPrefixed },
             InlineCode = baseTheme.InlineCode with { Color = textColorPrefixed },
             Code = ScaleCodeStyleForTemplate(baseTheme.Code, slideLayoutPart),
