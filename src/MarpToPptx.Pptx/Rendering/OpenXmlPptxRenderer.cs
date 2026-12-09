@@ -857,6 +857,9 @@ public sealed class OpenXmlPptxRenderer
                 case ParagraphElement paragraph:
                     AddTextShape(context, frame, paragraph.Spans, bodyStyle, effectiveTheme.InlineCode);
                     break;
+                case BlockquoteElement blockquote:
+                    AddBlockquote(context, frame, blockquote, bodyStyle);
+                    break;
                 case BulletListElement list:
                     if (!string.IsNullOrEmpty(smartArtHint) && !smartArtRendered)
                     {
@@ -895,6 +898,9 @@ public sealed class OpenXmlPptxRenderer
                     break;
                 case TableElement table:
                     AddTable(context, frame, table, bodyStyle);
+                    break;
+                default:
+                    TraceUnsupportedSlideElement(placed.Element);
                     break;
             }
         }
@@ -1425,7 +1431,7 @@ public sealed class OpenXmlPptxRenderer
                     firstBulletRouted = true;
                     nonTextElements.Add(element);
                     break;
-                case HeadingElement or ParagraphElement or BulletListElement:
+                case HeadingElement or ParagraphElement or BlockquoteElement or BulletListElement:
                     bodyTextElements.Add(element);
                     break;
                 default:
@@ -1468,6 +1474,12 @@ public sealed class OpenXmlPptxRenderer
                         foreach (var group in SplitSpansIntoParagraphs(paragraph.Spans))
                         {
                             bodyParagraphs.Add(CreateTemplateParagraphFromSpans(group, context.SlidePart, level: null, ordered: false, forceBold: false, context.Language, fontSizeOverride: bodyFontSizeOverride, colorOverride: bodyColorOverride));
+                        }
+                        break;
+                    case BlockquoteElement blockquote:
+                        foreach (var group in SplitSpansIntoParagraphs(blockquote.Spans))
+                        {
+                            bodyParagraphs.Add(CreateTemplateParagraphFromSpans(group, context.SlidePart, level: null, ordered: false, forceBold: false, context.Language, fontSizeOverride: bodyFontSizeOverride, colorOverride: bodyColorOverride, forceItalic: true));
                         }
                         break;
                     case BulletListElement list:
@@ -1590,6 +1602,9 @@ public sealed class OpenXmlPptxRenderer
                         case ParagraphElement paragraph:
                             AddTextShape(context, frame, paragraph.Spans, bodyStyle, residualTheme.InlineCode);
                             break;
+                        case BlockquoteElement blockquote:
+                            AddBlockquote(context, frame, blockquote, bodyStyle);
+                            break;
                         case BulletListElement list:
                             if (!string.IsNullOrEmpty(residualSmartArtHint) && !residualSmartArtRendered)
                             {
@@ -1628,6 +1643,9 @@ public sealed class OpenXmlPptxRenderer
                             break;
                         case TableElement table:
                             AddTable(context, frame, table, bodyStyle);
+                            break;
+                        default:
+                            TraceUnsupportedSlideElement(placed.Element);
                             break;
                     }
                 }
@@ -1764,7 +1782,7 @@ public sealed class OpenXmlPptxRenderer
                     tsFirstBulletRouted = true;
                     nonTextElements.Add(element);
                     break;
-                case HeadingElement or ParagraphElement or BulletListElement:
+                case HeadingElement or ParagraphElement or BlockquoteElement or BulletListElement:
                     bodyTextElements.Add(element);
                     break;
                 default:
@@ -1821,6 +1839,9 @@ public sealed class OpenXmlPptxRenderer
                     case ParagraphElement paragraph:
                         AddTextShape(context, placed.Frame, paragraph.Spans, bodyStyle, effectiveTheme.InlineCode);
                         break;
+                    case BlockquoteElement blockquote:
+                        AddBlockquote(context, placed.Frame, blockquote, bodyStyle);
+                        break;
                     case BulletListElement list:
                         if (!string.IsNullOrEmpty(tsSmartArtHint) && !tsResidualSmartArtRendered)
                         {
@@ -1853,6 +1874,9 @@ public sealed class OpenXmlPptxRenderer
                         break;
                     case TableElement table:
                         AddTable(context, placed.Frame, table, bodyStyle);
+                        break;
+                    default:
+                        TraceUnsupportedSlideElement(placed.Element);
                         break;
                 }
             }
@@ -1967,7 +1991,8 @@ public sealed class OpenXmlPptxRenderer
         string language,
         int orderNumber = 1,
         int? fontSizeOverride = null,
-        string? colorOverride = null)
+        string? colorOverride = null,
+        bool forceItalic = false)
     {
         var paragraph = new A.Paragraph();
         var paragraphProperties = new A.ParagraphProperties();
@@ -2006,7 +2031,7 @@ public sealed class OpenXmlPptxRenderer
             {
                 runProperties.Bold = true;
             }
-            if (span.Italic)
+            if (forceItalic || span.Italic)
             {
                 runProperties.Italic = true;
             }
@@ -2069,6 +2094,10 @@ public sealed class OpenXmlPptxRenderer
                 case ParagraphElement paragraph:
                     paragraphs.AddRange(SplitSpansIntoParagraphs(paragraph.Spans)
                         .Select(group => new TemplateTextParagraph(group, ForceBold: false)));
+                    break;
+                case BlockquoteElement blockquote:
+                    paragraphs.AddRange(SplitSpansIntoParagraphs(blockquote.Spans)
+                        .Select(group => new TemplateTextParagraph(group, ForceBold: false, ForceItalic: true)));
                     break;
                 case BulletListElement list:
                     var orderNumber = 1;
@@ -2177,7 +2206,7 @@ public sealed class OpenXmlPptxRenderer
             {
                 runProperties.Bold = true;
             }
-            if (span.Italic)
+            if (content.ForceItalic || span.Italic)
             {
                 runProperties.Italic = true;
             }
@@ -2651,6 +2680,48 @@ public sealed class OpenXmlPptxRenderer
             paragraphs,
             noFill: true,
             fillColor: null,
+            lineColor: null));
+    }
+
+    private static void AddBlockquote(SlideRenderContext context, Rect frame, BlockquoteElement blockquote, TextStyle style)
+    {
+        const double accentWidth = 4;
+        const double textGap = 12;
+        var textFrame = new Rect(
+            frame.X + accentWidth + textGap,
+            frame.Y,
+            Math.Max(1, frame.Width - accentWidth - textGap),
+            frame.Height);
+        var paragraphs = SplitSpansIntoParagraphs(blockquote.Spans)
+            .Select(group => CreateParagraphFromSpans(
+                group,
+                style,
+                context.Theme.InlineCode,
+                context.SlidePart,
+                null,
+                false,
+                1,
+                context.Language,
+                forceItalic: true))
+            .ToArray();
+
+        context.ShapeTree.Append(CreateTextShape(
+            context.NextShapeId(),
+            "Blockquote",
+            textFrame,
+            paragraphs,
+            noFill: true,
+            fillColor: null,
+            lineColor: null));
+
+        var accentFrame = new Rect(frame.X, frame.Y + 2, accentWidth, Math.Max(16, frame.Height - 4));
+        context.ShapeTree.Append(CreateTextShape(
+            context.NextShapeId(),
+            "Blockquote Accent",
+            accentFrame,
+            [new A.Paragraph(new A.EndParagraphRunProperties { Language = context.Language })],
+            noFill: false,
+            fillColor: NormalizeColor(context.Theme.AccentColor),
             lineColor: null));
     }
 
@@ -3857,7 +3928,8 @@ public sealed class OpenXmlPptxRenderer
         int? level,
         bool ordered,
         int orderNumber,
-        string language = "en-US")
+        string language = "en-US",
+        bool forceItalic = false)
     {
         var paragraph = new A.Paragraph();
 
@@ -3902,7 +3974,7 @@ public sealed class OpenXmlPptxRenderer
                 FontSize = (int)Math.Round(style.FontSize * 100),
                 Bold = span.Bold || style.Bold,
             };
-            if (span.Italic)
+            if (forceItalic || span.Italic)
             {
                 runProperties.Italic = true;
             }
@@ -4517,7 +4589,12 @@ public sealed class OpenXmlPptxRenderer
         }
     }
 
-    private sealed record TemplateTextParagraph(IReadOnlyList<InlineSpan> Spans, bool ForceBold);
+    private static void TraceUnsupportedSlideElement(ISlideElement element)
+        => System.Diagnostics.Trace.TraceWarning(
+            "No PPTX renderer is registered for slide element type '{0}'.",
+            element.GetType().FullName);
+
+    private sealed record TemplateTextParagraph(IReadOnlyList<InlineSpan> Spans, bool ForceBold, bool ForceItalic = false);
 
     private sealed record TemplateTextShapeCandidate(P.Shape Shape, long X, long Y, long Cx, long Cy);
 

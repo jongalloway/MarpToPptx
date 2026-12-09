@@ -37,6 +37,7 @@ CLI options, theme CSS loading, template usage, and PPTX rendering behavior. The
 | --- | --- | --- | --- | --- |
 | CommonMark / Markdown | Headings | Standard Markdown headings | Supported | Parsed into `HeadingElement`. |
 | CommonMark / Markdown | Paragraphs | Standard paragraphs | Supported | Parsed into `ParagraphElement`. |
+| CommonMark / Markdown | Blockquotes | Standard Markdown blockquotes | Supported | Parsed into `BlockquoteElement` and rendered with italic text and a theme-accent bar. |
 | CommonMark / Markdown | Bullet and ordered lists | Standard Markdown lists | Supported | Parsed into `BulletListElement`; nesting depth is preserved numerically. |
 | CommonMark / Markdown | Fenced code blocks | Standard fenced code blocks | Supported | Parsed into `CodeBlockElement`. |
 | CommonMark / Markdown | Tables | GFM-style tables | Supported with fallback rendering | Parsed into `TableElement`, rendered as editable text rather than native PPTX tables. |
@@ -370,6 +371,7 @@ This is the repo-specific map from the documentation model to code.
 - Converts Markdown blocks into semantic slide elements:
   - `HeadingElement`
   - `ParagraphElement`
+  - `BlockquoteElement`
   - `BulletListElement`
   - `ImageElement`
   - `CodeBlockElement`

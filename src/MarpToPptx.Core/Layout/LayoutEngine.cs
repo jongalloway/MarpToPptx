@@ -21,6 +21,7 @@ public sealed class LayoutEngine
             {
                 HeadingElement heading => CreateHeadingFrame(heading, theme, contentX, contentWidth, ref y, isTitleSlide),
                 ParagraphElement paragraph => CreateParagraphFrame(paragraph.Text, theme.Body.FontSize, contentX, contentWidth, ref y),
+                BlockquoteElement blockquote => CreateBlockquoteFrame(blockquote, theme, contentX, contentWidth, ref y),
                 BulletListElement list => CreateParagraphFrame(string.Join("\n", list.Items.Select(item => item.Text)), theme.Body.FontSize, contentX, contentWidth, ref y, 1.2),
                 ImageElement image => CreateImageFrame(image, contentX, contentWidth, ref y),
                 VideoElement => CreateFixedFrame(contentX, contentWidth, ref y, 220),
@@ -53,6 +54,14 @@ public sealed class LayoutEngine
         var frame = new Rect(x, y, width, height);
         y += height + 12;
         return frame;
+    }
+
+    private static Rect CreateBlockquoteFrame(BlockquoteElement blockquote, ThemeDefinition theme, double x, double width, ref double y)
+    {
+        var textWidth = Math.Max(1, width - 20);
+        var lineSpacing = theme.Body.LineHeight ?? 1.35;
+        var height = EstimateTextHeight(blockquote.Text, theme.Body.FontSize, textWidth, lineSpacing) + 8;
+        return CreateFixedFrame(x, width, ref y, height);
     }
 
     private static Rect CreateImageFrame(ImageElement image, double x, double width, ref double y)
