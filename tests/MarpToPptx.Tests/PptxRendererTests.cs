@@ -1894,6 +1894,74 @@ public class PptxRendererTests
     }
 
     [Fact]
+    public void Renderer_TemplateTitleOnPictureBackground_DoesNotForceBlackText()
+    {
+        using var workspace = TestWorkspace.Create();
+        var templatePath = workspace.GetPath("template.pptx");
+        CreateTemplateWithPlaceholderLayout(templatePath);
+        SetTemplateBackgrounds(templatePath, new A.BlipFill(), "FFFFFF");
+
+        Assert.Null(RenderTemplateTitle(workspace, templatePath, "Photo title"));
+    }
+
+    [Fact]
+    public void Renderer_TemplateTitleOnGradientBackground_DoesNotForceBlackText()
+    {
+        using var workspace = TestWorkspace.Create();
+        var templatePath = workspace.GetPath("template.pptx");
+        CreateTemplateWithPlaceholderLayout(templatePath);
+        SetTemplateBackgrounds(templatePath, new A.GradientFill(), "FFFFFF");
+
+        Assert.Null(RenderTemplateTitle(workspace, templatePath, "Gradient title"));
+    }
+
+    [Fact]
+    public void Renderer_TemplateTitleOnSolidLightLayout_StillOverridesUnreadableColor()
+    {
+        using var workspace = TestWorkspace.Create();
+        var templatePath = workspace.GetPath("template.pptx");
+        CreateTemplateWithPlaceholderLayout(templatePath);
+        SetTemplateBackgrounds(
+            templatePath,
+            new A.SolidFill(new A.RgbColorModelHex { Val = "FFFFFF" }),
+            "000000");
+
+        Assert.Equal("000000", RenderTemplateTitle(workspace, templatePath, "Light layout title"));
+    }
+
+    [Fact]
+    public void Renderer_TemplateWithoutLayoutBackground_UsesMasterSolidFill()
+    {
+        using var workspace = TestWorkspace.Create();
+        var templatePath = workspace.GetPath("template.pptx");
+        CreateTemplateWithPlaceholderLayout(templatePath);
+        SetTemplateBackgrounds(templatePath, null, "FFFFFF");
+
+        Assert.Equal("000000", RenderTemplateTitle(workspace, templatePath, "Master background title"));
+    }
+
+    [Fact]
+    public void Renderer_TemplateWithoutMeasurableBackground_DoesNotUseDark2AsContrastReference()
+    {
+        using var workspace = TestWorkspace.Create();
+        var templatePath = workspace.GetPath("template.pptx");
+        CreateTemplateWithPlaceholderLayout(templatePath);
+        SetTemplateBackgrounds(templatePath, null, null, "FFFFFF");
+
+        using (var template = PresentationDocument.Open(templatePath, false))
+        {
+            var layoutPart = template.PresentationPart!.SlideMasterParts.Single().SlideLayoutParts.Single();
+            var theme = InvokeRendererPrivate<ThemeDefinition>(
+                "BuildTemplateAwareTheme",
+                ThemeDefinition.Default,
+                layoutPart);
+            Assert.Equal(ThemeDefinition.Default.TextColor, theme.TextColor);
+        }
+
+        Assert.Null(RenderTemplateTitle(workspace, templatePath, "Unmeasurable background title"));
+    }
+
+    [Fact]
     public void Renderer_EmitsNormAutofit_InBodyPlaceholder_ForDenseTextSlide()
     {
         // Regression: body placeholder shape must carry <a:normAutofit/> inside
@@ -3137,6 +3205,77 @@ public class PptxRendererTests
         presentationPart.Presentation.Save();
 
         doc.Save();
+    }
+
+    private static void SetTemplateBackgrounds(
+        string path,
+        DocumentFormat.OpenXml.OpenXmlElement? layoutFill,
+        string? masterBackgroundHex,
+        string? dark2Hex = null)
+    {
+        using var doc = PresentationDocument.Open(path, true);
+        var slideMasterPart = doc.PresentationPart!.SlideMasterParts.Single();
+        var layoutPart = slideMasterPart.SlideLayoutParts.Single();
+        var titlePlaceholder = layoutPart.SlideLayout!.CommonSlideData!.ShapeTree!
+            .Elements<P.Shape>()
+            .Single(shape => shape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?
+                .GetFirstChild<P.PlaceholderShape>()?.Type?.Value == P.PlaceholderValues.Title);
+        titlePlaceholder.TextBody!.ListStyle!.AppendChild(
+            new A.Level1ParagraphProperties(
+                new A.DefaultRunProperties(
+                    new A.SolidFill(new A.SchemeColor { Val = A.SchemeColorValues.Background1 }))));
+
+        if (layoutFill is null)
+        {
+            layoutPart.SlideLayout.CommonSlideData.Background = null;
+        }
+        else
+        {
+            var layoutBackgroundProperties = new P.BackgroundProperties();
+            layoutBackgroundProperties.AppendChild(layoutFill);
+            layoutPart.SlideLayout.CommonSlideData.Background = new P.Background(layoutBackgroundProperties);
+        }
+
+        if (masterBackgroundHex is null)
+        {
+            slideMasterPart.SlideMaster!.CommonSlideData!.Background = null;
+        }
+        else
+        {
+            var masterBackgroundProperties = new P.BackgroundProperties();
+            masterBackgroundProperties.AppendChild(
+                new A.SolidFill(new A.RgbColorModelHex { Val = masterBackgroundHex }));
+            slideMasterPart.SlideMaster!.CommonSlideData!.Background = new P.Background(masterBackgroundProperties);
+        }
+
+        if (dark2Hex is not null)
+        {
+            var colorScheme = slideMasterPart.ThemePart!.Theme!.ThemeElements!.ColorScheme!;
+            colorScheme.Dark2Color = new A.Dark2Color(new A.RgbColorModelHex { Val = dark2Hex });
+            slideMasterPart.ThemePart.Theme.Save();
+        }
+
+        layoutPart.SlideLayout.Save();
+        slideMasterPart.SlideMaster.Save();
+        doc.Save();
+    }
+
+    private static string? RenderTemplateTitle(TestWorkspace workspace, string templatePath, string title)
+    {
+        var markdownPath = workspace.WriteMarkdown(
+            "deck.md",
+            $"<!-- layout: Placeholder Content -->\n# {title}\n");
+        var outputPath = workspace.GetPath("deck.pptx");
+        var compiler = new MarpCompiler();
+        var deck = compiler.Compile(File.ReadAllText(markdownPath), markdownPath);
+        new OpenXmlPptxRenderer().Render(deck, outputPath, new PptxRenderOptions
+        {
+            TemplatePath = templatePath,
+            SourceDirectory = workspace.RootPath,
+        });
+
+        using var document = PresentationDocument.Open(outputPath, false);
+        return GetFirstShapeRunColor(document.PresentationPart!.SlideParts.Single(), title);
     }
 
     /// <summary>
