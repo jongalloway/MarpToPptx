@@ -64,6 +64,33 @@ dotnet run --project src/MarpToPptx.Cli -- --mcp
 | `marp_update_deck` | Re-entrant update: reconcile new Markdown content against an existing deck, preserving manually added slides. |
 | `marp_inspect` | Read-only inspection: returns slide count, titles, slide IDs, theme, and per-slide metadata as JSON. |
 | `marp_write_slide_ids` | Write stable `<!-- slideId: ... -->` directives into a Markdown file for identity-based updates. |
+| `marp_diagnose_template` | Inspect a PowerPoint template's layouts and get recommended layout names as JSON. |
+
+### Diagnose a template
+
+Before rendering with a template, call `marp_diagnose_template` with the required
+`templatePath`: an absolute path to an existing `.pptx` file accessible to the server.
+For example, the tool arguments are:
+
+```json
+{
+  "templatePath": "/path/to/template.pptx"
+}
+```
+
+The read-only tool returns a JSON report containing `templatePath`,
+`slideMasterCount`, `layoutCount`, and `layouts`. Each layout has a one-based
+`index`, `name`, `type`, semantic `role`, placeholder flags (`hasTitle`,
+`hasBody`, `hasPicture`), and a `shapeCount` of non-placeholder shapes. The
+`recommendations` object contains `defaultContentLayout`, `titleLayout`,
+`sectionHeaderLayout`, and `pictureLayout`; a recommendation can be `null`
+when no suitable layout is found. The `warnings` array describes potential
+template issues.
+
+Use the reported layout names in the deck's front matter (`layout: Name`) or
+per-slide directives (`<!-- _layout: Name -->`), then pass the same template
+to `marp_render` using `templatePath`. See [Using templates](using-templates.md)
+for examples. A missing template file produces an error.
 
 ## Iterative Workflow
 
