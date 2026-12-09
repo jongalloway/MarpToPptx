@@ -943,9 +943,9 @@ public sealed class OpenXmlPptxRenderer
     /// standalone/residual shapes (headings, paragraphs, bullets) rendered outside
     /// placeholders use colors that contrast with the template's background.
     ///
-    /// Strategy: read <c>dk1</c> (dark text) and <c>lt1</c> (light text) from the
-    /// slide master's theme. Determine the slide background luminance; if dark, use
-    /// <c>lt1</c> as the text color, otherwise use <c>dk1</c>.
+    /// For solid backgrounds, read <c>dk1</c> and <c>lt1</c> from the slide master's
+    /// theme and choose a contrasting text color. For unmeasurable backgrounds, preserve
+    /// the base theme's text colors rather than guessing.
     /// </summary>
     private static ThemeDefinition BuildTemplateAwareTheme(ThemeDefinition baseTheme, SlideLayoutPart slideLayoutPart)
     {
@@ -964,31 +964,31 @@ public sealed class OpenXmlPptxRenderer
             return baseTheme;
         }
 
-        // Determine background color: check slide layout, then master, then dk2 heuristic.
-        var bgColor = GetLayoutOrMasterBackground(slideLayoutPart)
-            ?? GetColorSchemeHex(colorScheme.Dark2Color)
-            ?? "FFFFFF";
+        var background = GetLayoutOrMasterBackground(slideLayoutPart);
+        var textColorPrefixed = background is { Kind: SlideBackgroundKind.Solid, Hex: { } bgColor }
+            ? "#" + (ComputeLuminance(NormalizeColor(bgColor)) < 128
+                ? (lt1Hex ?? "FFFFFF")
+                : (dk1Hex ?? "1F2937"))
+            : null;
 
-        // Pick appropriate text color based on background luminance.
-        var bgNorm = NormalizeColor(bgColor);
-        var bgLuminance = ComputeLuminance(bgNorm);
+        // Take the template's accent colour (accent1, falling back to accent2) into the
+        // effective theme so that table header rows, code-block borders and diagram themes
+        // use the template's visual identity instead of MarpToPptx's default teal.
+        var accentHex = GetColorSchemeHex(colorScheme.Accent1Color)
+            ?? GetColorSchemeHex(colorScheme.Accent2Color);
 
-        // Dark background → use lt1 (light text); light background → use dk1 (dark text).
-        var textColor = bgLuminance < 128
-            ? (lt1Hex ?? "FFFFFF")
-            : (dk1Hex ?? "1F2937");
-
-        var textColorPrefixed = "#" + textColor;
-
-        var headings = baseTheme.Headings.ToDictionary(
-            static pair => pair.Key,
-            pair => pair.Value with { Color = textColorPrefixed });
+        var headings = textColorPrefixed is null
+            ? baseTheme.Headings
+            : baseTheme.Headings.ToDictionary(
+                static pair => pair.Key,
+                pair => pair.Value with { Color = textColorPrefixed });
 
         return baseTheme with
         {
-            TextColor = textColorPrefixed,
-            Body = baseTheme.Body with { Color = textColorPrefixed },
-            InlineCode = baseTheme.InlineCode with { Color = textColorPrefixed },
+            TextColor = textColorPrefixed ?? baseTheme.TextColor,
+            AccentColor = accentHex is null ? baseTheme.AccentColor : "#" + accentHex,
+            Body = textColorPrefixed is null ? baseTheme.Body : baseTheme.Body with { Color = textColorPrefixed },
+            InlineCode = textColorPrefixed is null ? baseTheme.InlineCode : baseTheme.InlineCode with { Color = textColorPrefixed },
             Code = ScaleCodeStyleForTemplate(baseTheme.Code, slideLayoutPart),
             Headings = headings,
         };
@@ -1030,29 +1030,69 @@ public sealed class OpenXmlPptxRenderer
     }
 
     /// <summary>
-    /// Reads the background fill color from the slide layout or its master.
-    /// Returns the hex color (no '#') or null if no solid fill is found.
+    /// Resolves the first declared background in the layout-to-master chain.
     /// </summary>
-    private static string? GetLayoutOrMasterBackground(SlideLayoutPart slideLayoutPart)
+    private static SlideBackground GetLayoutOrMasterBackground(SlideLayoutPart slideLayoutPart)
     {
-        // Check layout background.
-        var layoutBgPr = slideLayoutPart.SlideLayout?.CommonSlideData?.Background?.BackgroundProperties;
-        if (layoutBgPr is not null)
+        var layoutBackground = slideLayoutPart.SlideLayout?.CommonSlideData?.Background;
+        if (layoutBackground is not null)
         {
-            var hex = GetSolidFillHex(layoutBgPr, slideLayoutPart);
-            if (hex is not null) return hex;
+            return ResolveBackground(layoutBackground, slideLayoutPart);
         }
 
-        // Check master background.
-        var masterBgPr = slideLayoutPart.SlideMasterPart?.SlideMaster?.CommonSlideData?.Background?.BackgroundProperties;
-        if (masterBgPr is not null)
-        {
-            var hex = GetSolidFillHex(masterBgPr, slideLayoutPart);
-            if (hex is not null) return hex;
-        }
-
-        return null;
+        var masterBackground = slideLayoutPart.SlideMasterPart?.SlideMaster?.CommonSlideData?.Background;
+        return masterBackground is null
+            ? new SlideBackground(SlideBackgroundKind.Unresolved, null)
+            : ResolveBackground(masterBackground, slideLayoutPart);
     }
+
+    private static SlideBackground ResolveBackground(P.Background background, SlideLayoutPart slideLayoutPart)
+    {
+        var backgroundProperties = background.BackgroundProperties;
+        if (backgroundProperties?.GetFirstChild<A.SolidFill>() is not null)
+        {
+            return new SlideBackground(
+                SlideBackgroundKind.Solid,
+                GetSolidFillHex(backgroundProperties, slideLayoutPart));
+        }
+
+        if (backgroundProperties?.GetFirstChild<A.BlipFill>() is not null)
+        {
+            return new SlideBackground(SlideBackgroundKind.Picture, null);
+        }
+
+        if (backgroundProperties?.GetFirstChild<A.GradientFill>() is not null)
+        {
+            return new SlideBackground(SlideBackgroundKind.Gradient, null);
+        }
+
+        if (backgroundProperties?.GetFirstChild<A.PatternFill>() is not null)
+        {
+            return new SlideBackground(SlideBackgroundKind.Pattern, null);
+        }
+
+        if (backgroundProperties?.GetFirstChild<A.GroupFill>() is not null)
+        {
+            return new SlideBackground(SlideBackgroundKind.Group, null);
+        }
+
+        return background.ChildElements.Any(child => child.LocalName == "bgRef")
+            ? new SlideBackground(SlideBackgroundKind.ThemeReference, null)
+            : new SlideBackground(SlideBackgroundKind.Unresolved, null);
+    }
+
+    private enum SlideBackgroundKind
+    {
+        Solid,
+        Picture,
+        Gradient,
+        Pattern,
+        Group,
+        ThemeReference,
+        Unresolved,
+    }
+
+    private readonly record struct SlideBackground(SlideBackgroundKind Kind, string? Hex);
 
     /// <summary>
     /// Reads the hex color from a solid fill child element. Handles both direct
@@ -1123,13 +1163,10 @@ public sealed class OpenXmlPptxRenderer
         if (textHex is null) return null;
 
         // Determine the background color.
-        var bgHex = GetLayoutOrMasterBackground(slideLayoutPart);
-        if (bgHex is null)
+        var background = GetLayoutOrMasterBackground(slideLayoutPart);
+        if (background is not { Kind: SlideBackgroundKind.Solid, Hex: { } bgHex })
         {
-            // If no explicit background, try dk2 as a dark-theme heuristic.
-            var colorScheme = slideLayoutPart.SlideMasterPart?.ThemePart?.Theme
-                ?.ThemeElements?.ColorScheme;
-            bgHex = GetColorSchemeHex(colorScheme?.Dark2Color) ?? "FFFFFF";
+            return null;
         }
 
         // Check if the text color has sufficient contrast with the background.
