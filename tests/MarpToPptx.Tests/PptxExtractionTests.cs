@@ -59,6 +59,29 @@ public class PptxExtractionTests
     }
 
     [Fact]
+    public void Extractor_RecoversBlockquoteTextFromRenderedDeck()
+    {
+        using var workspace = TestWorkspace.Create();
+        var markdownPath = workspace.WriteMarkdown(
+            "deck.md",
+            """
+            # Quote Slide
+
+            > Believe in yourself.
+            >
+            > Keep going.
+            """);
+
+        var outputPath = workspace.GetPath("deck.pptx");
+        RenderDeck(markdownPath, outputPath, workspace.RootPath);
+
+        var extracted = new PptxMarkdownExporter().ExportToMarkdown(outputPath);
+
+        Assert.Contains("Believe in yourself.", extracted);
+        Assert.Contains("Keep going.", extracted);
+    }
+
+    [Fact]
     public void Extractor_RecoversNativeTablesAsMarkdownTables()
     {
         using var workspace = TestWorkspace.Create();

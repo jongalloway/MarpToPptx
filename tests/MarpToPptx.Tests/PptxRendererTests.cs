@@ -19,6 +19,91 @@ public class PptxRendererTests
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WnV9a4AAAAASUVORK5CYII=";
 
     [Fact]
+    public void Renderer_Blockquote_RendersFormattingAndParagraphBreaks()
+    {
+        using var workspace = TestWorkspace.Create();
+        var markdownPath = workspace.WriteMarkdown(
+            "deck.md",
+            """
+            # Quote
+
+            > **Believe** in *yourself* with `care` and [hope](https://example.com).
+            >
+            > Second paragraph.
+            """);
+
+        var outputPath = workspace.GetPath("deck.pptx");
+        RenderDeck(markdownPath, outputPath, workspace.RootPath);
+
+        using var document = PresentationDocument.Open(outputPath, false);
+        var slide = document.PresentationPart!.SlideParts.Single().Slide!;
+        var quoteShape = Assert.Single(slide.Descendants<P.Shape>(),
+            shape => shape.NonVisualShapeProperties?.NonVisualDrawingProperties?.Name?.Value == "Blockquote");
+        var quoteText = string.Concat(quoteShape.Descendants<A.Text>().Select(text => text.Text));
+
+        Assert.Contains("Believe", quoteText);
+        Assert.Contains("yourself", quoteText);
+        Assert.Contains("care", quoteText);
+        Assert.Contains("hope", quoteText);
+        Assert.Contains("Second paragraph.", quoteText);
+        Assert.Equal(2, quoteShape.TextBody!.Elements<A.Paragraph>().Count());
+        Assert.True(quoteShape.Descendants<A.Run>()
+            .Single(run => run.Text?.Text == "Believe").RunProperties?.Bold?.Value);
+        Assert.True(quoteShape.Descendants<A.Run>()
+            .All(run => run.RunProperties?.Italic?.Value == true));
+        Assert.Single(quoteShape.Descendants<A.HyperlinkOnClick>());
+
+        var accentShape = Assert.Single(slide.Descendants<P.Shape>(),
+            shape => shape.NonVisualShapeProperties?.NonVisualDrawingProperties?.Name?.Value == "Blockquote Accent");
+        Assert.NotNull(accentShape.ShapeProperties?.GetFirstChild<A.SolidFill>());
+        Assert.Empty(new OpenXmlPackageValidator().Validate(document));
+    }
+
+    [Fact]
+    public void Renderer_Blockquote_WithTemplateBodyPlaceholder_RendersStyledParagraphs()
+    {
+        using var workspace = TestWorkspace.Create();
+        var templatePath = workspace.GetPath("template.pptx");
+        CreateTemplateWithInheritedContentPlaceholder(
+            templatePath,
+            titleBounds: new PlaceholderBounds(X: 50, Y: 70, W: 860, H: 90),
+            bodyBounds: new PlaceholderBounds(X: 50, Y: 180, W: 860, H: 220));
+        var markdownPath = workspace.WriteMarkdown(
+            "deck.md",
+            """
+            <!-- _layout: Title and Content -->
+            ## Quoted slide
+
+            > First quote paragraph.
+            >
+            > Second quote paragraph.
+            """);
+
+        var outputPath = workspace.GetPath("deck.pptx");
+        var compiler = new MarpCompiler();
+        var deck = compiler.Compile(File.ReadAllText(markdownPath), markdownPath);
+        new OpenXmlPptxRenderer().Render(deck, outputPath, new PptxRenderOptions
+        {
+            TemplatePath = templatePath,
+            SourceDirectory = workspace.RootPath,
+        });
+
+        using var document = PresentationDocument.Open(outputPath, false);
+        var slide = document.PresentationPart!.SlideParts.Single().Slide!;
+        var bodyShape = Assert.Single(slide.Descendants<P.Shape>(),
+            shape => shape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?
+                .GetFirstChild<P.PlaceholderShape>()?.Index?.Value == 1U);
+        var bodyText = string.Concat(bodyShape.Descendants<A.Text>().Select(text => text.Text));
+
+        Assert.Contains("First quote paragraph.", bodyText);
+        Assert.Contains("Second quote paragraph.", bodyText);
+        Assert.Equal(2, bodyShape.TextBody!.Elements<A.Paragraph>().Count());
+        Assert.All(bodyShape.Descendants<A.Run>(),
+            run => Assert.True(run.RunProperties?.Italic?.Value));
+        Assert.Empty(new OpenXmlPackageValidator().Validate(document));
+    }
+
+    [Fact]
     public void Renderer_MatchesGoldenPackageBaseline_ForMinimalDeck()
     {
         using var workspace = TestWorkspace.Create();
@@ -2625,6 +2710,8 @@ public class PptxRendererTests
             Title\
             Organization
 
+            > Quoted speaker message
+
             Level: Advanced
             """);
 
@@ -2645,7 +2732,11 @@ public class PptxRendererTests
         Assert.Single(slidePart.Slide!.Descendants<P.Picture>());
         Assert.Contains(slidePart.Slide.Descendants<A.Text>(), text => text.Text == "Real Session Title");
         Assert.Contains(slidePart.Slide.Descendants<A.Text>(), text => text.Text == "Speaker Name");
+        Assert.Contains(slidePart.Slide.Descendants<A.Text>(), text => text.Text == "Quoted speaker message");
         Assert.Contains(slidePart.Slide.Descendants<A.Text>(), text => text.Text == "Level: Advanced");
+        Assert.Contains(slidePart.Slide.Descendants<P.Shape>()
+            .SelectMany(shape => shape.Descendants<A.Run>()),
+            run => run.Text?.Text == "Quoted speaker message" && run.RunProperties?.Italic?.Value == true);
         Assert.DoesNotContain(slidePart.Slide.Descendants<A.Text>(), text => text.Text == "Session Title Goes Here");
         Assert.DoesNotContain(slidePart.Slide.Descendants<A.Text>(), text => text.Text == "Use Two Lines if Needed");
 
@@ -2672,7 +2763,7 @@ public class PptxRendererTests
             <!-- _layout: Title Only -->
             # My Title
 
-            A body paragraph.
+            > A quoted body paragraph.
 
             ```csharp
             var x = 1;
